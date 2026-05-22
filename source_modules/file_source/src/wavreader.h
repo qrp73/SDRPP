@@ -25,6 +25,7 @@
 
 enum WAVE_FORMAT {
     PCM = 1,              /* PCM */
+    ADPCM = 2,
     IEEE_FLOAT = 3,       /* IEEE float */
     ALAW = 6,             /* 8-bit ITU-T G.711 A-law */
     MULAW = 7,            /* 8-bit ITU-T G.711 µ-law */
@@ -62,6 +63,7 @@ public:
     const char* getFormatName() {
         switch ( getFormat() ) {
             case WAVE_FORMAT::PCM:          return "PCM";
+            case WAVE_FORMAT::ADPCM:        return "ADPCM";
             case WAVE_FORMAT::IEEE_FLOAT:   return "IEEE_FLOAT";
             case WAVE_FORMAT::ALAW:         return "ALAW";
             case WAVE_FORMAT::MULAW:        return "MULAW";
@@ -148,29 +150,35 @@ public:
                     if (_hdr.wFormatTag == WAVE_FORMAT::EXTENSIBLE && fmt_ExtraSize >= 22) { // WAVE_FORMAT_EXTENSIBLE
                         uint16_t validBitsPerSample;
                         uint32_t channelMask;
-                        uint32_t subFormat_Data1;
-                        uint16_t subFormat_Data2;
-                        uint16_t subFormat_Data3;
-                        uint64_t subFormat_Data4;
+                        uint8_t  subFormat[16];
                         _file.read((char*)&validBitsPerSample, sizeof(validBitsPerSample));
                         _file.read((char*)&channelMask, sizeof(channelMask));
-                        _file.read((char*)&subFormat_Data1, sizeof(subFormat_Data1));
-                        _file.read((char*)&subFormat_Data2, sizeof(subFormat_Data2));
-                        _file.read((char*)&subFormat_Data3, sizeof(subFormat_Data3));
-                        _file.read((char*)&subFormat_Data4, sizeof(subFormat_Data4));
-                        if (subFormat_Data1 == 1) {
+                        _file.read((char*)subFormat, sizeof(subFormat));
+                        // SubFormat interpretation, for simplification check only first 4 bytes of GUID
+                        static constexpr uint32_t KSDATAFORMAT_SUBTYPE_PCM        = 1; // GUID: 00000001-0000-0010-8000-00AA00389B71
+                        static constexpr uint32_t KSDATAFORMAT_SUBTYPE_ADPCM      = 2; // GUID: 00000002-0000-0010-8000-00AA00389B71
+                        static constexpr uint32_t KSDATAFORMAT_SUBTYPE_IEEE_FLOAT = 3; // GUID: 00000003-0000-0010-8000-00AA00389B71
+                        static constexpr uint32_t KSDATAFORMAT_SUBTYPE_ALAW       = 6; // GUID: 00000006-0000-0010-8000-00AA00389B71
+                        static constexpr uint32_t KSDATAFORMAT_SUBTYPE_MULAW      = 7; // GUID: 00000007-0000-0010-8000-00AA00389B71
+                        uint32_t audioFormat = subFormat[0] | (subFormat[1] << 8) | (subFormat[2] << 16) | (subFormat[3] << 24);
+                        if (audioFormat == KSDATAFORMAT_SUBTYPE_PCM) {
                             _hdr.wFormatTag = WAVE_FORMAT::PCM;
-                        } else if (subFormat_Data1 == 2) {
+                        } else if (audioFormat == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT) {
                             _hdr.wFormatTag = WAVE_FORMAT::IEEE_FLOAT;
+                        } else if (audioFormat == KSDATAFORMAT_SUBTYPE_ALAW) {
+                            _hdr.wFormatTag = WAVE_FORMAT::ALAW;
+                        } else if (audioFormat == KSDATAFORMAT_SUBTYPE_MULAW) {
+                            _hdr.wFormatTag = WAVE_FORMAT::MULAW;
+                        } else if (audioFormat == KSDATAFORMAT_SUBTYPE_ADPCM) {
+                            _hdr.wFormatTag = WAVE_FORMAT::ADPCM;
                         } else {
                             flog::warn("validBitsPerSample = {0}", validBitsPerSample);
                             flog::warn("channelMask        = {0}", channelMask);
-                            flog::warn("subFormat.Data1    = {0}", subFormat_Data1);
-                            flog::warn("subFormat.Data2    = {0}", subFormat_Data2);
-                            flog::warn("subFormat.Data3    = {0}", subFormat_Data3);
-                            flog::warn("subFormat.Data4    = {0}", subFormat_Data4);
-                            throw std::runtime_error("Unknown format type for WAVE_FORMAT_EXTENSIBLE");
-                        }
+                            flog::warn("audioFormat        = {0}", audioFormat);
+                            throw std::runtime_error("Unknown EXTENSIBLE subformat");
+                        }                        
+                        flog::debug("validBitsPerSample = {0}", validBitsPerSample);
+                        flog::debug("channelMask        = {0}", channelMask);
                     } else {
                         // Skip extra bytes
                         _file.seekg(fmt_ExtraSize, std::ios_base::cur);
